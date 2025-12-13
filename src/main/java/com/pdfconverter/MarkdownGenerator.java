@@ -60,10 +60,64 @@ public class MarkdownGenerator {
         content.append(yamlContent);
         content.append("---\n\n");
         content.append("# ").append(chapter.getTitle()).append("\n\n");
-        content.append(chapter.getContent());
+        String body = chapter.getContent();
+        if (chapter.getNumber() > 0) {
+            body = reflowWrappedText(body);
+        }
+        content.append(body);
         
         Files.write(filePath, content.toString().getBytes());
         
         System.out.println("  - Created: " + fileName);
+    }
+
+    private String reflowWrappedText(String text) {
+        String[] lines = text.split("\\r?\\n");
+        int count = 0; int sum = 0;
+        for (String line : lines) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            sum += t.length();
+            count++;
+        }
+        double avg = count > 0 ? (double) sum / count : 0.0;
+
+        StringBuilder sb = new StringBuilder();
+        String prev = null;
+        for (String line : lines) {
+            String t = line.trim();
+            if (t.isEmpty()) {
+                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
+                sb.append('\n');
+                prev = null;
+                continue;
+            }
+            if (prev == null) {
+                sb.append(t);
+                prev = t;
+                continue;
+            }
+            boolean hardBreak = shouldKeepLineBreak(prev, avg);
+            if (hardBreak) {
+                sb.append('\n').append(t);
+            } else {
+                if (prev.endsWith("-") || prev.endsWith("‑") || prev.endsWith("\u00AD")) {
+                    sb.setLength(sb.length() - 1);
+                    sb.append(t);
+                } else {
+                    sb.append(' ').append(t);
+                }
+            }
+            prev = t;
+        }
+        return sb.toString().trim();
+    }
+
+    private boolean shouldKeepLineBreak(String previousLine, double avgLen) {
+        if (previousLine == null || previousLine.isEmpty()) return true;
+        char last = previousLine.charAt(previousLine.length() - 1);
+        boolean endsWithSentence = ".!?…:".indexOf(last) >= 0;
+        boolean shortLine = avgLen > 0 && previousLine.length() < avgLen * 0.6;
+        return endsWithSentence || shortLine;
     }
 }
