@@ -1,0 +1,8 @@
+/output/
+/target/
+*.jar
+*.pdf
+*.class
+.idea/
+.vscode/
+*.iml
