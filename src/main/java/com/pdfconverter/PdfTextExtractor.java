@@ -9,6 +9,10 @@ import java.util.*;
 public class PdfTextExtractor {
 
     public String extractText(File pdfFile) throws IOException {
+        return extractText(pdfFile, 1);
+    }
+
+    public String extractText(File pdfFile, int startPage) throws IOException {
         try (PDDocument document = PDDocument.load(pdfFile)) {
             PDFTextStripper stripper = new PDFTextStripper();
             stripper.setSortByPosition(true);
@@ -17,7 +21,7 @@ public class PdfTextExtractor {
             List<String> pageRaw = new ArrayList<>();
 
             // First pass: extract raw page text
-            for (int p = 1; p <= pages; p++) {
+            for (int p = startPage; p <= pages; p++) {
                 stripper.setStartPage(p);
                 stripper.setEndPage(p);
                 pageRaw.add(stripper.getText(document));
@@ -41,16 +45,16 @@ public class PdfTextExtractor {
                 if (last != null) footCount.put(normalizeForMatch(last), footCount.getOrDefault(normalizeForMatch(last),0)+1);
             }
 
-            int threshold = Math.max(3, pages / 10);
+            int threshold = Math.max(3, pageRaw.size() / 10);
             Set<String> toSkip = new HashSet<>();
             for (Map.Entry<String,Integer> e : headCount.entrySet()) if (e.getValue() >= threshold) toSkip.add(e.getKey());
             for (Map.Entry<String,Integer> e : footCount.entrySet()) if (e.getValue() >= threshold) toSkip.add(e.getKey());
 
             // Second pass: produce normalized output with markdown-style headings (h1./h2./h3.)
             StringBuilder sb = new StringBuilder();
-            for (int p = 0; p < pages; p++) {
+            for (int p = 0; p < pageRaw.size(); p++) {
                 String pageText = pageRaw.get(p);
-                sb.append("\n<!-- page: ").append(p+1).append(" -->\n");
+                sb.append("\n<!-- page: ").append(startPage + p).append(" -->\n");
 
                 String[] lines = pageText.split("\r?\n");
                 boolean firstNonEmptySeen = false;
@@ -122,10 +126,11 @@ public class PdfTextExtractor {
                 }
             }
 
-            System.out.println("  - Extracted text from " + pages + " pages");
+            System.out.println("  - Extracted text from " + pageRaw.size() + " pages (starting from page " + startPage + ")");
             return sb.toString();
         }
     }
+
 
     private double computeUpperRatio(String s) {
         int letters = 0, upper = 0;

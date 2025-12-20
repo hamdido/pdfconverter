@@ -15,6 +15,7 @@ public class MarkdownGenerator {
     
     private final String outputDirectory;
     private final ChapterDetector chapterDetector;
+    private BookMetadata bookMetadata;
 
     public MarkdownGenerator(String outputDirectory) {
         this(outputDirectory, new CompositeChapterDetector());
@@ -23,6 +24,10 @@ public class MarkdownGenerator {
     public MarkdownGenerator(String outputDirectory, ChapterDetector chapterDetector) {
         this.outputDirectory = outputDirectory;
         this.chapterDetector = chapterDetector;
+    }
+
+    public void setBookMetadata(BookMetadata bookMetadata) {
+        this.bookMetadata = bookMetadata;
     }
     
     public int generateMarkdownFiles(String fullText, String sourceFileName) throws IOException {
@@ -47,10 +52,20 @@ public class MarkdownGenerator {
         Path filePath = Paths.get(outputDirectory, fileName);
         
         Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("title", chapter.getTitle());
-        metadata.put("chapter", chapter.getNumber());
+        if (bookMetadata != null) {
+            metadata.put("title", bookMetadata.getTitle());
+            metadata.put("translator", bookMetadata.getTranslator());
+            metadata.put("authors", bookMetadata.getAuthors());
+            metadata.put("bookSource", bookMetadata.getBookSourcee());
+            metadata.put("prepress", bookMetadata.getPrepress());
+            metadata.put("publisher", bookMetadata.getPublisher());
+            metadata.put("cover", bookMetadata.getCover());
+            metadata.put("ISBN", bookMetadata.getISBN());
+        }
+        metadata.put("chapter", chapter.getTitle());
+        metadata.put("chapterNumber", chapter.getNumber());
         metadata.put("source", sourceFileName);
-        metadata.put("created", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+        metadata.put("created", bookMetadata != null ? bookMetadata.getCreated() : LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
         
         Yaml yaml = new Yaml();
         String yamlContent = yaml.dump(metadata);

@@ -1,0 +1,23 @@
+{
+  "title": "Видни мюслюмани в науката",
+  "translator": "Мехмед Юмер",
+  "authors": ["Календер Йълдъз", "Юмит Ергюл"],
+  "bookSourcee": "ilim-onculeri.indb",
+  "prepress" : "Ахмед Салиев",
+  "publisher": ["ИЗДАТЕЛСТВО БРАДЪР, 2009"],
+  "cover" : "Нихат Давуд",
+  "ISBN": "978-954-9480-05-4",
+  "source": "MIO_ic.pdf",
+  "pages:": {
+    "title": 1,
+    "cover": 3,
+    "publisher": 4,
+    "content": [4,5],
+    "preface:": null,
+    "start": 7,
+    "end": 148,
+    "total": 152,
+    "bibliography": 151
+  },
+  "created": "2025-12-20T17:12:41.793501"
+}
