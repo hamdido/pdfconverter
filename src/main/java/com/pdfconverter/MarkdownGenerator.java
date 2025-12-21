@@ -14,6 +14,7 @@ import java.util.Map;
 public class MarkdownGenerator {
 
     private static final java.util.regex.Pattern PAGE_MARKER_LINE = java.util.regex.Pattern.compile("(?i)^<!--\\s*page:\\s*\\d+\\s*-->$");
+    private static final java.util.regex.Pattern FOOTNOTE_MARKER_LINE = java.util.regex.Pattern.compile("(?i)^<!--\\s*footnote\\[\\d+\\]:.*-->$");
     
     private final String outputDirectory;
     private final ChapterDetector chapterDetector;
@@ -115,8 +116,8 @@ public class MarkdownGenerator {
                 continue;
             }
 
-            // Keep page markers as standalone lines (do not merge them into surrounding text).
-            if (PAGE_MARKER_LINE.matcher(t).matches()) {
+            // Keep page markers and footnote markers as standalone lines (do not merge them into surrounding text).
+            if (PAGE_MARKER_LINE.matcher(t).matches() || FOOTNOTE_MARKER_LINE.matcher(t).matches()) {
                 if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
                 sb.append(t).append('\n');
                 // Don't force a new paragraph: the extractor now controls blank lines around markers.

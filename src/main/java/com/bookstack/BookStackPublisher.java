@@ -301,6 +301,16 @@ public class BookStackPublisher {
 
         for (String line : lines) {
             String trimmed = line.trim();
+
+            // Keep footnote meta markers as standalone lines (do not reflow into paragraphs).
+            if (trimmed.matches("(?i)^<!--\\s*footnote\\[\\d+\\]:.*-->$")) {
+                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') {
+                    sb.append("\n");
+                }
+                sb.append(trimmed).append("\n");
+                prevLine = null;
+                continue;
+            }
             
             if (trimmed.isEmpty()) {
                 // Preserve paragraph breaks

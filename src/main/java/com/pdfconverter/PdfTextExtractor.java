@@ -200,9 +200,165 @@ public class PdfTextExtractor {
             }
 
             String out = sb.toString();
+            out = applyPerPageFootnotes(out);
             out = convertHToHash(out);
             return out;
         }
+    }
+
+    private static String applyPerPageFootnotes(String out) {
+        if (out == null || out.isEmpty()) return out;
+
+        // Split into per-page sections using the page marker emitted by the extractor.
+        Pattern pageMarker = Pattern.compile("(?m)^<!--\\s*page:\\s*(\\d+)\\s*-->\\s*");
+        Matcher pm = pageMarker.matcher(out);
+        List<Integer> markerStarts = new ArrayList<>();
+        while (pm.find()) {
+            markerStarts.add(pm.start());
+        }
+        if (markerStarts.isEmpty()) {
+            return out;
+        }
+        markerStarts.add(out.length());
+
+        Pattern supers = Pattern.compile("([\\u00B9\\u00B2\\u00B3\\u2070-\\u2079]+)");
+        Pattern bracketRef = Pattern.compile("\\[(\\d{1,3})\\]");
+        Pattern wordDigitRef = Pattern.compile("(?U)(?<=[\\p{L}])(\\d{1,3})(?=(?:\\b|[\\p{Punct}]))");
+        Pattern punctDigitRef = Pattern.compile("(?<=\\.|\\)|!|\\?|…)(\\d{1,3})(?=\\s)");
+        Pattern defLine = Pattern.compile("^[\\s]*\\[?(\\d{1,3})\\]?\\s*(?:[\\)\\.\\-:]\\s*)?(.+)$");
+
+        StringBuilder rebuilt = new StringBuilder(out.length());
+        for (int i = 0; i < markerStarts.size() - 1; i++) {
+            int start = markerStarts.get(i);
+            int end = markerStarts.get(i + 1);
+            String section = out.substring(start, end);
+
+            // 1) Find referenced IDs in this page section.
+            Set<String> referencedIds = new HashSet<>();
+            Matcher sr = supers.matcher(section);
+            while (sr.find()) {
+                String id = superscriptsToDigits(sr.group(1));
+                if (!id.isEmpty()) referencedIds.add(id);
+            }
+            Matcher br = bracketRef.matcher(section);
+            while (br.find()) referencedIds.add(br.group(1));
+            Matcher wr = wordDigitRef.matcher(section);
+            while (wr.find()) referencedIds.add(wr.group(1));
+            Matcher pr = punctDigitRef.matcher(section);
+            while (pr.find()) referencedIds.add(pr.group(1));
+
+            // 2) Extract bottom-of-page definitions for referenced IDs only.
+            String[] lines = section.split("\\r?\\n", -1);
+            List<Integer> cand = new ArrayList<>();
+            for (int j = lines.length - 1; j >= 0 && cand.size() < 14; j--) {
+                if (!lines[j].trim().isEmpty()) cand.add(j);
+            }
+            Collections.sort(cand);
+
+            Map<String, String> defs = new LinkedHashMap<>();
+            Set<Integer> removeIdx = new HashSet<>();
+            for (int idx : cand) {
+                Matcher m = defLine.matcher(lines[idx]);
+                if (!m.find()) continue;
+                String id = m.group(1);
+                String text = m.group(2).trim();
+                if (!referencedIds.contains(id)) continue;
+                if (text.isEmpty()) continue;
+                // Avoid treating pure numeric bullets as footnotes.
+                if (!text.matches("(?U).*\\p{L}.*")) continue;
+
+                int k = idx + 1;
+                while (k < lines.length && !lines[k].trim().isEmpty()) {
+                    Matcher m2 = defLine.matcher(lines[k]);
+                    if (m2.find() && referencedIds.contains(m2.group(1))) break;
+                    text += " " + lines[k].trim();
+                    removeIdx.add(k);
+                    k++;
+                }
+
+                defs.putIfAbsent(id, text.trim().replaceAll("\\s+", " "));
+                removeIdx.add(idx);
+            }
+
+            // 3) Rebuild page body without definition lines.
+            StringBuilder pageBody = new StringBuilder();
+            for (int j = 0; j < lines.length; j++) {
+                if (removeIdx.contains(j)) continue;
+                pageBody.append(lines[j]).append("\n");
+            }
+            String pageText = pageBody.toString();
+
+            // 4) Convert superscripts to [n].
+            Matcher sm = supers.matcher(pageText);
+            StringBuffer sbuf = new StringBuffer();
+            while (sm.find()) {
+                String id = superscriptsToDigits(sm.group(1));
+                if (id.isEmpty()) {
+                    sm.appendReplacement(sbuf, Matcher.quoteReplacement(sm.group(1)));
+                } else {
+                    sm.appendReplacement(sbuf, Matcher.quoteReplacement("[" + id + "]"));
+                }
+            }
+            sm.appendTail(sbuf);
+            pageText = sbuf.toString();
+
+            // 5) If superscripts were lost during extraction ("word1"), convert only for IDs that actually have a definition.
+            if (!defs.isEmpty()) {
+                List<String> keys = new ArrayList<>(defs.keySet());
+                try { keys.sort(Comparator.comparingInt(Integer::parseInt)); } catch (Exception ignored) {}
+                for (String id : keys) {
+                    pageText = pageText.replaceAll(
+                        "(?U)(?<=[\\p{L}])" + Pattern.quote(id) + "(?=(?:\\b|[\\p{Punct}]))",
+                        "[" + id + "]"
+                    );
+                    pageText = pageText.replaceAll(
+                        "(?<=\\.|\\)|!|\\?|…)" + Pattern.quote(id) + "(?=\\s)",
+                        "[" + id + "]"
+                    );
+                }
+            }
+
+            rebuilt.append(pageText);
+
+            // 6) Emit meta comments at the end of the page section.
+            if (!defs.isEmpty()) {
+                rebuilt.append("\n");
+                List<String> keys = new ArrayList<>(defs.keySet());
+                try { keys.sort(Comparator.comparingInt(Integer::parseInt)); } catch (Exception ignored) {}
+                for (String id : keys) {
+                    String text = defs.get(id);
+                    if (text == null || text.trim().isEmpty()) continue;
+                    text = text.replace("-->", "—>");
+                    rebuilt.append("<!-- footnote[").append(id).append("]: ").append(text).append(" -->\n");
+                }
+                rebuilt.append("\n");
+            }
+        }
+
+        return rebuilt.toString();
+    }
+
+    private static String superscriptsToDigits(String seq) {
+        if (seq == null || seq.isEmpty()) return "";
+        StringBuilder num = new StringBuilder();
+        for (char c : seq.toCharArray()) {
+            switch (c) {
+                case '\u00B9': num.append('1'); break;
+                case '\u00B2': num.append('2'); break;
+                case '\u00B3': num.append('3'); break;
+                case '\u2070': num.append('0'); break;
+                case '\u2074': num.append('4'); break;
+                case '\u2075': num.append('5'); break;
+                case '\u2076': num.append('6'); break;
+                case '\u2077': num.append('7'); break;
+                case '\u2078': num.append('8'); break;
+                case '\u2079': num.append('9'); break;
+                default:
+                    int val = Character.getNumericValue(c);
+                    if (val >= 0 && val <= 9) num.append((char) ('0' + val));
+            }
+        }
+        return num.toString();
     }
 
     private String convertHToHash(String s) {
