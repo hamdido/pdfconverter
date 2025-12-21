@@ -290,27 +290,49 @@ public class BookStackPublisher {
 
     private String normalizeMarkdown(String content) {
         if (content == null) return "";
+
+        // Extract footnotes from HTML comments and collect them
+        // Note: footnotes can span multiple lines, so we use DOTALL flag
+        List<String> footnotes = new ArrayList<>();
+        Pattern footnotePattern = Pattern.compile("<!--\\s*footnote\\[(\\d+)\\]:\\s*(.+?)\\s*-->", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+        Matcher footnoteMatcher = footnotePattern.matcher(content);
+        while (footnoteMatcher.find()) {
+            int num = Integer.parseInt(footnoteMatcher.group(1));
+            String text = footnoteMatcher.group(2).replaceAll("\\s+", " ").trim(); // Normalize whitespace
+            footnotes.add("[^" + num + "]: " + text);
+        }
         
-        // 1. Remove page markers (they are noise in the final output)
+        // Remove footnote comments from content
+        content = footnotePattern.matcher(content).replaceAll("");
+
+        // Convert inline footnote references [n] to [^n]
+        content = content.replaceAll("\\[(\\d+)\\]", "[^$1]");
+
+        // First pass: handle mid-sentence page breaks by joining text across markers.
+        // If the text before a page marker doesn't end with sentence punctuation (. ! ? … :),
+        // it means the page break is artificial (happened mid-sentence in the PDF).
+        // We join across such markers and clean up whitespace.
+        Pattern pageMarkerWithContext = Pattern.compile("([^.!?…:\\n])\\s*\\n\\s*<!--\\s*page:\\s*\\d+\\s*-->\\s*\\n\\s*");
+        Matcher m = pageMarkerWithContext.matcher(content);
+        StringBuffer sb1 = new StringBuffer();
+        while (m.find()) {
+            // Join the line before with the line after, preserving the last character of the previous line
+            // and adding a space before the next word
+            m.appendReplacement(sb1, Matcher.quoteReplacement(m.group(1) + " "));
+        }
+        m.appendTail(sb1);
+        content = sb1.toString();
+
+        // Remove any remaining page markers (sentence-ending cases)
         content = content.replaceAll("(?m)^\\s*<!--\\s*page:\\s*\\d+\\s*-->\\s*$", "");
 
-        // 2. Reflow text and handle Bulgarian hyphenation
+        // Reflow text and handle Bulgarian hyphenation
         String[] lines = content.split("\\r?\\n");
         StringBuilder sb = new StringBuilder();
         String prevLine = null;
 
         for (String line : lines) {
             String trimmed = line.trim();
-
-            // Keep footnote meta markers as standalone lines (do not reflow into paragraphs).
-            if (trimmed.matches("(?i)^<!--\\s*footnote\\[\\d+\\]:.*-->$")) {
-                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') {
-                    sb.append("\n");
-                }
-                sb.append(trimmed).append("\n");
-                prevLine = null;
-                continue;
-            }
             
             if (trimmed.isEmpty()) {
                 // Preserve paragraph breaks
@@ -360,7 +382,14 @@ public class BookStackPublisher {
             prevLine = trimmed;
         }
 
-        return sb.toString().trim();
+        // Append footnotes at the end
+        String result = sb.toString().trim();
+        if (!footnotes.isEmpty()) {
+            result += "\n\n";
+            result += String.join("\n", footnotes);
+        }
+
+        return result;
     }
 
     private boolean startsLikeNewSentence(String s) {
