@@ -36,7 +36,8 @@ public class CompositeChapterDetector implements ChapterDetector {
     private List<Chapter> detectViaPageHeadings(String text) {
         List<Chapter> chapters = new ArrayList<>();
         Pattern pageMarker = Pattern.compile("(?i)<!--\\s*page:\\s*\\d+\\s*-->");
-        Pattern extractorHeading = Pattern.compile("(?mi)^(h[1-6])\\.\\s*(.+)$");
+        // Accept Markdown headings emitted by the extractor (e.g. # / ## / ### ...)
+        Pattern extractorHeading = Pattern.compile("^(#{1,6})\\s+(.+)$");
         List<Integer> pagePositions = new ArrayList<>();
         List<String> pageTitles = new ArrayList<>();
         Matcher pm = pageMarker.matcher(text);
@@ -49,7 +50,7 @@ public class CompositeChapterDetector implements ChapterDetector {
                 String t = ln.trim();
                 if (t.isEmpty()) continue;
                 Matcher eh = extractorHeading.matcher(t);
-                if (eh.find()) {
+                if (eh.matches()) {
                     pagePositions.add(pm.start());
                     pageTitles.add(eh.group(2).trim());
                 }
@@ -77,7 +78,7 @@ public class CompositeChapterDetector implements ChapterDetector {
             String chapterText = text.substring(start, end).trim();
             String title = pageTitles.get(i);
             chapterText = chapterText.replaceFirst("(?s)^\\s*<!--\\s*page:.*?-->\\s*", "");
-            chapterText = chapterText.replaceFirst("(?s)^(?:h[1-6]\\.\\s*.*?\\r?\\n)+", "");
+            chapterText = chapterText.replaceFirst("(?m)^#{1,6}\\s+.*(?:\\r?\\n|$)", "");
             int chapNum = i - firstPageIdx + 1;
             chapters.add(new Chapter(chapNum, title, chapterText.trim()));
         }
@@ -130,7 +131,8 @@ public class CompositeChapterDetector implements ChapterDetector {
     }
 
     private List<Chapter> detectViaMarkedHeadings(String text) {
-        Pattern markedHeading = Pattern.compile("(?m)^#\\s*(.+)");
+        // Split on any markdown heading level (the extractor emits mostly ## not just #)
+        Pattern markedHeading = Pattern.compile("(?m)^#{1,6}\\s+(.+)$");
         Matcher mh = markedHeading.matcher(text);
         List<Integer> headingPositions = new ArrayList<>();
         List<String> headingTitles = new ArrayList<>();
@@ -224,7 +226,7 @@ public class CompositeChapterDetector implements ChapterDetector {
                 int start = headingPositions.get(i);
                 int end = (i + 1 < headingPositions.size()) ? headingPositions.get(i + 1) : text.length();
                 String chapterText = text.substring(start, end).trim();
-                chapterText = chapterText.replaceFirst("(?s)^#\\s*" + Pattern.quote(title) + "\\s*\\n+", "");
+                chapterText = chapterText.replaceFirst("(?s)^#{1,6}\\s*" + Pattern.quote(title) + "\\s*\\n+", "");
                 chapters.add(new Chapter(chapters.size() + 1, title, chapterText.trim()));
             }
 

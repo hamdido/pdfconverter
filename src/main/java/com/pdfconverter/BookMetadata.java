@@ -88,4 +88,8 @@ public class BookMetadata {
     public int getContentStartPage() {
         return (pages != null && pages.getStart() != null) ? pages.getStart() : 1;
     }
+
+    public Integer getContentEndPage() {
+        return (pages != null) ? pages.getEnd() : null;
+    }
 }

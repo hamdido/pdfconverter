@@ -11,7 +11,39 @@ A Java command-line application that converts PDF books into markdown files with
 - Automatic chapter detection
 - YAML front matter with metadata (book title, publisher, chapter title, chapter number, source, creation date)
 - Each chapter in a separate markdown file
-- Ability to skip front matter pages by specifying `contentStartPage`
+- Always writes `output/extracted.txt` containing the full PDF (all pages)
+- Generates `chapter-00.md` as **Front Matter** (pages 1..`pages.start-1`)
+- Uses `pages.start` / `pages.end` from `meta.json` to bound the main content conversion
+
+## BookStack publishing
+
+This project can publish the generated chapter Markdown files to BookStack.
+
+### .env configuration
+
+Create a `.env` file in the project root (or export environment variables) with:
+
+```bash
+BOOKSTACK_URL=https://your-bookstack.example
+BOOKSTACK_TOKEN_ID=your-token-id
+BOOKSTACK_TOKEN_SECRET=your-token-secret
+
+# Optional: attach created book to a shelf
+BOOKSTACK_SHELF_ID=123
+```
+
+### Publish after conversion
+
+```bash
+mvn -DskipTests package
+
+java -jar target/pdf-to-markdown-1.0-SNAPSHOT-jar-with-dependencies.jar MIO_ic.pdf output --publish
+```
+
+Useful options:
+- `--publish-test` prints API calls instead of publishing
+- `--publish-mode chapter|page` (default `chapter`)
+- `--limit N` limits the number of chapter files published
 
 ## Prerequisites
 
@@ -39,10 +71,13 @@ java -jar target/pdf-to-markdown-1.0-SNAPSHOT-jar-with-dependencies.jar <input.p
 
 ### Stage 2: Review Metadata
 
-Open the generated `meta.json` in the output directory and update the fields:
-- `bookTitle`: The title of the book.
-- `publisher`: The publisher name.
-- `contentStartPage`: The page number where the actual content (Chapter 1) starts. This helps skip table of contents, preface, etc.
+Open the generated `meta.json` in the output directory and update the fields as needed.
+
+Key fields used by the converter:
+- `pages.start`: first page of the main content
+- `pages.end`: last page of the main content
+
+`chapter-00.md` is generated from pages 1..`pages.start-1`.
 
 ### Stage 3: Convert to Markdown
 
@@ -64,6 +99,9 @@ java -jar target/pdf-to-markdown-1.0-SNAPSHOT-jar-with-dependencies.jar book.pdf
 
 # 3. Convert to markdown
 java -jar target/pdf-to-markdown-1.0-SNAPSHOT-jar-with-dependencies.jar book.pdf output/
+
+# 4. Convert and publish to BookStack
+java -jar target/pdf-to-markdown-1.0-SNAPSHOT-jar-with-dependencies.jar book.pdf output/ --publish
 ```
 
 ## Output Format
@@ -72,9 +110,9 @@ Each chapter is saved as `chapter-XX.md` with the following structure:
 
 ```markdown
 ---
-bookTitle: The Great Gatsby
+title: The Great Gatsby
 publisher: Charles Scribner's Sons
-title: Chapter 1
+chapter: Chapter 1
 chapter: 1
 source: book.pdf
 created: 2025-12-13T18:30:00

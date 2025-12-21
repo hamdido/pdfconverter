@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Map;
 
 public class MarkdownGenerator {
+
+    private static final java.util.regex.Pattern PAGE_MARKER_LINE = java.util.regex.Pattern.compile("(?i)^<!--\\s*page:\\s*\\d+\\s*-->$");
     
     private final String outputDirectory;
     private final ChapterDetector chapterDetector;
@@ -28,6 +30,11 @@ public class MarkdownGenerator {
 
     public void setBookMetadata(BookMetadata bookMetadata) {
         this.bookMetadata = bookMetadata;
+    }
+
+    public void writeChapter(Chapter chapter, String sourceFileName) throws IOException {
+        Files.createDirectories(Paths.get(outputDirectory));
+        writeMarkdownFile(chapter, sourceFileName);
     }
     
     public int generateMarkdownFiles(String fullText, String sourceFileName) throws IOException {
@@ -107,6 +114,16 @@ public class MarkdownGenerator {
                 prev = null;
                 continue;
             }
+
+            // Keep page markers as standalone lines (do not merge them into surrounding text).
+            if (PAGE_MARKER_LINE.matcher(t).matches()) {
+                if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append('\n');
+                sb.append(t).append('\n');
+                // Don't force a new paragraph: the extractor now controls blank lines around markers.
+                // Reset wrapping state to avoid joining marker with text.
+                prev = null;
+                continue;
+            }
             if (prev == null) {
                 sb.append(t);
                 prev = t;
@@ -114,7 +131,12 @@ public class MarkdownGenerator {
             }
             boolean hardBreak = shouldKeepLineBreak(prev, avg);
             if (hardBreak) {
-                sb.append('\n').append(t);
+                // If the previous line ended a sentence, this is usually a new paragraph.
+                if (endsWithSentenceEnding(prev) && startsLikeNewSentence(t)) {
+                    sb.append("\n\n").append(t);
+                } else {
+                    sb.append('\n').append(t);
+                }
             } else {
                 if (prev.endsWith("-") || prev.endsWith("‑") || prev.endsWith("\u00AD")) {
                     sb.setLength(sb.length() - 1);
@@ -134,5 +156,37 @@ public class MarkdownGenerator {
         boolean endsWithSentence = ".!?…:".indexOf(last) >= 0;
         boolean shortLine = avgLen > 0 && previousLine.length() < avgLen * 0.6;
         return endsWithSentence || shortLine;
+    }
+
+    private boolean endsWithSentenceEnding(String s) {
+        if (s == null) return false;
+        String t = s.trim();
+        if (t.isEmpty()) return false;
+        int i = t.length() - 1;
+        while (i >= 0) {
+            char c = t.charAt(i);
+            if (Character.isWhitespace(c)) { i--; continue; }
+            if (")]}\"'”’»".indexOf(c) >= 0) { i--; continue; }
+            return ".!?…".indexOf(c) >= 0;
+        }
+        return false;
+    }
+
+    private boolean startsLikeNewSentence(String s) {
+        if (s == null) return false;
+        String t = s.trim();
+        if (t.isEmpty()) return false;
+        if (t.startsWith("#")) return false;
+        if (PAGE_MARKER_LINE.matcher(t).matches()) return false;
+        int i = 0;
+        while (i < t.length()) {
+            char c = t.charAt(i);
+            if (Character.isWhitespace(c)) { i++; continue; }
+            if ("(\"'„“”«»[".indexOf(c) >= 0) { i++; continue; }
+            if (Character.isDigit(c)) return true;
+            if (Character.isLetter(c)) return Character.isUpperCase(c);
+            return false;
+        }
+        return false;
     }
 }
