@@ -150,11 +150,18 @@ public class PdfTextExtractor {
                             double upRatio = computeUpperRatio(title);
                             String prefix = selectHeadingPrefix(title, upRatio, firstNonEmptySeen);
                             if (prefix == null) prefix = "## ";
-                            sb.append(prefix).append(title).append("\n\n");
-                            firstNonEmptySeen = true;
-                            lastTextEndedSentence = true;
-                            i = j-1;
-                            continue;
+                            // Avoid false headings that end with an inline page number (e.g. "... 88")
+                            if (title.matches(".*\\s\\d{1,4}$")) {
+                                // fall through, treat as normal paragraph
+                            } else if (!nextStartsWithUpperOrList(lines, j)) {
+                                // Following text doesn't look like a new sentence/list -> not a heading
+                            } else {
+                                sb.append(prefix).append(title).append("\n\n");
+                                firstNonEmptySeen = true;
+                                lastTextEndedSentence = true;
+                                i = j-1;
+                                continue;
+                            }
                         }
                     }
 
@@ -177,10 +184,17 @@ public class PdfTextExtractor {
                     if (considerAsHeading) {
                         String prefix = selectHeadingPrefix(line, upRatio, firstNonEmptySeen);
                         if (prefix != null) {
-                            sb.append(prefix).append(line).append("\n\n");
-                            firstNonEmptySeen = true;
-                            lastTextEndedSentence = true;
-                            continue;
+                            // Avoid headings that accidentally include page numbers
+                            if (line.matches(".*\\s\\d{1,4}$")) {
+                                // skip heading treatment
+                            } else if (!nextStartsWithUpperOrList(lines, i+1)) {
+                                // Next line doesn't start like a sentence or list -> not a heading
+                            } else {
+                                sb.append(prefix).append(line).append("\n\n");
+                                firstNonEmptySeen = true;
+                                lastTextEndedSentence = true;
+                                continue;
+                            }
                         }
                     }
 
@@ -420,6 +434,26 @@ public class PdfTextExtractor {
             if (!t.trim().isEmpty()) return t;
         }
         return null;
+    }
+
+    // Return true if the next non-empty line (starting at fromIdx) appears to start
+    // a new sentence (uppercase letter) or a numbered/list item (digit).
+    private static boolean nextStartsWithUpperOrList(String[] lines, int fromIdx) {
+        String t = findNextNonEmpty(lines, fromIdx);
+        if (t == null) return false;
+        String s = t.trim();
+        // skip page markers
+        if (PAGE_MARKER_LINE.matcher(s).matches()) return false;
+        int i = 0;
+        while (i < s.length()) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c)) { i++; continue; }
+            if ("(\"'„“”«»[\u00A0".indexOf(c) >= 0) { i++; continue; }
+            if (Character.isDigit(c)) return true; // numbered/list
+            if (Character.isLetter(c)) return Character.isUpperCase(c);
+            return false;
+        }
+        return false;
     }
 
     private static boolean endsWithSentenceEnding(String s) {
