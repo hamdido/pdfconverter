@@ -479,7 +479,10 @@ public class PdfTextExtractor {
             // Use the first token's Y as the line key; PDFTextStripper already segments into words/spaces.
             int y = Math.round(textPositions.get(0).getY());
             StringBuilder sb = lineBuilders.computeIfAbsent(y, ignored -> new StringBuilder());
-            sb.append(text);
+            
+            // Apply markdown formatting based on font properties
+            String formattedText = applyMarkdownFormatting(text, textPositions);
+            sb.append(formattedText);
 
             float max = 0f;
             for (TextPosition tp : textPositions) {
@@ -488,6 +491,102 @@ public class PdfTextExtractor {
             }
             Float prev = lineMaxFont.get(y);
             if (prev == null || max > prev) lineMaxFont.put(y, max);
+        }
+        
+        private String applyMarkdownFormatting(String text, List<TextPosition> textPositions) {
+            if (text == null || text.isEmpty()) return text;
+            
+            if (textPositions.size() == 1) {
+                // Single character - simple case
+                return wrapWithFormatting(text, textPositions.get(0));
+            }
+            
+            // Process character by character to detect formatting changes
+            StringBuilder result = new StringBuilder();
+            boolean prevBold = false;
+            boolean prevItalic = false;
+            StringBuilder currentSegment = new StringBuilder();
+            
+            for (int i = 0; i < text.length() && i < textPositions.size(); i++) {
+                TextPosition tp = textPositions.get(i);
+                boolean bold = isBold(tp);
+                boolean italic = isItalic(tp);
+                
+                // Check if formatting changed
+                if (i > 0 && (bold != prevBold || italic != prevItalic)) {
+                    // Flush current segment with its formatting
+                    if (currentSegment.length() > 0) {
+                        result.append(wrapSegment(currentSegment.toString(), prevBold, prevItalic));
+                        currentSegment.setLength(0);
+                    }
+                }
+                
+                currentSegment.append(text.charAt(i));
+                prevBold = bold;
+                prevItalic = italic;
+            }
+            
+            // Flush final segment
+            if (currentSegment.length() > 0) {
+                result.append(wrapSegment(currentSegment.toString(), prevBold, prevItalic));
+            }
+            
+            return result.toString();
+        }
+        
+        private String wrapWithFormatting(String text, TextPosition tp) {
+            boolean bold = isBold(tp);
+            boolean italic = isItalic(tp);
+            return wrapSegment(text, bold, italic);
+        }
+        
+        private String wrapSegment(String text, boolean bold, boolean italic) {
+            if (!bold && !italic) {
+                return text;
+            }
+            
+            // Don't format whitespace-only strings
+            if (text.trim().isEmpty()) {
+                return text;
+            }
+            
+            // For bold and italic: ***text***
+            if (bold && italic) {
+                return "***" + text + "***";
+            }
+            // For bold only: **text**
+            if (bold) {
+                return "**" + text + "**";
+            }
+            // For italic only: *text*
+            if (italic) {
+                return "*" + text + "*";
+            }
+            
+            return text;
+        }
+        
+        private boolean isBold(TextPosition tp) {
+            if (tp == null || tp.getFont() == null) return false;
+            String fontName = tp.getFont().getName();
+            if (fontName == null) return false;
+            fontName = fontName.toLowerCase();
+            // Common bold font indicators
+            return fontName.contains("bold") || 
+                   fontName.contains("heavy") || 
+                   fontName.contains("black") ||
+                   fontName.matches(".*-b(?:$|[^a-z]).*");
+        }
+        
+        private boolean isItalic(TextPosition tp) {
+            if (tp == null || tp.getFont() == null) return false;
+            String fontName = tp.getFont().getName();
+            if (fontName == null) return false;
+            fontName = fontName.toLowerCase();
+            // Common italic font indicators
+            return fontName.contains("italic") || 
+                   fontName.contains("oblique") ||
+                   fontName.matches(".*-i(?:$|[^a-z]).*");
         }
 
         @Override
