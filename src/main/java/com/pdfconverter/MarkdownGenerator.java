@@ -40,14 +40,35 @@ public class MarkdownGenerator {
     
     public int generateMarkdownFiles(String fullText, String sourceFileName) throws IOException {
         Files.createDirectories(Paths.get(outputDirectory));
-        
+
+        // If metadata provides a content end page, treat everything after it as trailing content
+        // (e.g. bibliography pages) and append it to the last detected chapter instead of
+        // letting chapter detection create a new chapter.
+        String trailingText = null;
+        if (bookMetadata != null && bookMetadata.getContentEndPage() != null) {
+            int endPage = bookMetadata.getContentEndPage();
+            String trailingMarker = "<!-- page: " + (endPage + 1) + " -->";
+            int trailingIdx = fullText.indexOf(trailingMarker);
+            if (trailingIdx != -1) {
+                trailingText = fullText.substring(trailingIdx).trim();
+                fullText = fullText.substring(0, trailingIdx).trim();
+            }
+        }
+
         List<Chapter> chapters = chapterDetector.detectChapters(fullText);
         
         if (chapters.isEmpty()) {
             System.out.println("  - No chapters detected, creating single file");
             chapters.add(new Chapter(1, "Complete Document", fullText));
         }
-        
+
+        if (trailingText != null && !trailingText.isEmpty()) {
+            // Create a special chapter for trailing content (Bibliography)
+            // We use a special number or flag to indicate it should be named chapter-xx.md
+            chapters.add(new Chapter(-1, "Bibliography", trailingText));
+            System.out.println("  - Created separate Bibliography chapter");
+        }
+
         for (Chapter chapter : chapters) {
             writeMarkdownFile(chapter, sourceFileName);
         }
@@ -56,7 +77,12 @@ public class MarkdownGenerator {
     }
     
     private void writeMarkdownFile(Chapter chapter, String sourceFileName) throws IOException {
-        String fileName = String.format("chapter-%02d.md", chapter.getNumber());
+        String fileName;
+        if (chapter.getNumber() == -1) {
+            fileName = "chapter-xx.md";
+        } else {
+            fileName = String.format("chapter-%02d.md", chapter.getNumber());
+        }
         Path filePath = Paths.get(outputDirectory, fileName);
         
         Map<String, Object> metadata = new LinkedHashMap<>();

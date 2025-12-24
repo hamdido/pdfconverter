@@ -11,7 +11,8 @@ A Java command-line application that converts PDF books into markdown files with
 - Automatic chapter detection
 - YAML front matter with metadata (book title, publisher, chapter title, chapter number, source, creation date)
 - Each chapter in a separate markdown file
-- Always writes `output/extracted.txt` containing the full PDF (all pages)
+- Writes two extraction files to `output/`:
+  - `extracted.txt`: full extracted PDF text (all pages). Edit this file between extraction and markdown generation.
 - Generates `chapter-00.md` as **Front Matter** (pages 1..`pages.start-1`)
 - Uses `pages.start` / `pages.end` from `meta.json` to bound the main content conversion
 
@@ -87,6 +88,18 @@ Run the conversion using the reviewed `meta.json`:
 java -jar target/pdf-to-markdown-1.0-SNAPSHOT-jar-with-dependencies.jar <input.pdf> [output-directory] [path/to/meta.json]
 ```
 
+You can now run the conversion in two separate steps if you prefer:
+
+```bash
+# Step A: extract text file for review (creates `output/extracted.txt`)
+java -jar target/pdf-to-markdown-1.0-SNAPSHOT-jar-with-dependencies.jar book.pdf output/ --extract-only
+
+# (edit `output/extracted.txt` as needed)
+
+# Step B: generate markdown files from the (possibly edited) extracted.txt
+java -jar target/pdf-to-markdown-1.0-SNAPSHOT-jar-with-dependencies.jar book.pdf output/ --from-extracted
+```
+
 If `meta.json` is in the output directory, it will be detected automatically.
 
 ### Examples
@@ -135,3 +148,16 @@ If no chapters are detected, the entire PDF is saved as a single markdown file.
 
 - Apache PDFBox 2.0.29 - PDF text extraction
 - SnakeYAML 2.0 - YAML front matter generation
+
+
+## Converting to epub format
+```
+pdfconverter % pandoc --from markdown --to epub3 \
+  --output output/book.epub \
+  --metadata-file=output/pandoc-meta.yaml \
+  --epub-cover-image=output/cover_front_small.png \ 
+  --toc --toc-depth=2 \
+  output/chapter-*.md
+
+```
+Footnotes - https://pandoc.org/MANUAL.html#footnotes

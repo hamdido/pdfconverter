@@ -13,14 +13,14 @@ public class PdfToMarkdownConverter {
     
     public static void main(String[] args) {
         if (args.length < 1) {
-            System.err.println("Usage: java -jar pdf-to-markdown.jar <input.pdf> [output-directory] [meta.json] [--meta] [--publish|--publish-test] [--publish-mode chapter|page] [--limit N]");
-            System.err.println("Example (Stage 1): java -jar pdf-to-markdown.jar book.pdf output/ --meta");
-            System.err.println("Example (Stage 2): java -jar pdf-to-markdown.jar book.pdf output/ output/meta.json");
-            System.err.println("Example (Publish): java -jar pdf-to-markdown.jar book.pdf output/ --publish");
+            System.err.println("Usage (extract): java -jar pdf-to-markdown.jar <input.pdf> [output-directory] [meta.json] [--extract-only]");
+            System.err.println("Usage (from extracted): java -jar pdf-to-markdown.jar --from-extracted [output-directory] [meta.json]");
+            System.err.println("Usage (meta): java -jar pdf-to-markdown.jar <input.pdf> [output-directory] --meta");
+            System.err.println("Usage (publish): java -jar pdf-to-markdown.jar [output-directory] --publish|--publish-test [--publish-mode chapter|page] [--limit N]");
             System.exit(1);
         }
 
-        String inputPdfPath = args[0];
+        String inputPdfPath = null;
         String outputDirectory = "output";
         String metaParam = null;
         boolean generateMeta = false;
@@ -28,13 +28,23 @@ public class PdfToMarkdownConverter {
         boolean publishTest = false;
         BookStackPublisher.PublishMode publishMode = BookStackPublisher.PublishMode.CHAPTER;
         int publishLimit = 0;
+        boolean extractOnly = false;
+        boolean fromExtracted = false;
 
-        // Parse remaining args (order-independent)
-        for (int i = 1; i < args.length; i++) {
+        // Parse args (order-independent)
+        for (int i = 0; i < args.length; i++) {
             String a = args[i];
             if (a == null) continue;
             if ("--meta".equalsIgnoreCase(a)) {
                 generateMeta = true;
+                continue;
+            }
+            if ("--extract-only".equalsIgnoreCase(a)) {
+                extractOnly = true;
+                continue;
+            }
+            if ("--from-extracted".equalsIgnoreCase(a)) {
+                fromExtracted = true;
                 continue;
             }
             if ("--publish".equalsIgnoreCase(a)) {
@@ -74,18 +84,31 @@ public class PdfToMarkdownConverter {
             }
 
             // Positional-ish args
-            if (!a.startsWith("--") && outputDirectory.equals("output") && !a.toLowerCase().endsWith(".json")) {
+            if (!a.startsWith("--") && a.toLowerCase().endsWith(".pdf") && inputPdfPath == null) {
+                inputPdfPath = a;
+                continue;
+            }
+            if (!a.startsWith("--") && outputDirectory.equals("output") && !a.toLowerCase().endsWith(".json") && !a.toLowerCase().endsWith(".pdf")) {
                 outputDirectory = a;
                 continue;
             }
-            if (!a.startsWith("--") && (a.toLowerCase().endsWith(".json") || new File(a).exists())) {
+            if (!a.startsWith("--") && a.toLowerCase().endsWith(".json")) {
                 metaParam = a;
             }
         }
 
-        File pdfFile = new File(inputPdfPath);
-        if (!pdfFile.exists()) {
-            System.err.println("Error: PDF file not found: " + inputPdfPath);
+        File pdfFile = null;
+        if (inputPdfPath != null) {
+            pdfFile = new File(inputPdfPath);
+            if (!pdfFile.exists()) {
+                System.err.println("Error: PDF file not found: " + inputPdfPath);
+                System.exit(1);
+            }
+        }
+
+        if ((generateMeta || extractOnly || (!fromExtracted && !publish)) && pdfFile == null) {
+            System.err.println("Error: input PDF is required for this mode.");
+            System.err.println("Tip: for stage 2, run: java -jar pdf-to-markdown.jar --from-extracted [output-directory] [meta.json]");
             System.exit(1);
         }
 
@@ -100,7 +123,9 @@ public class PdfToMarkdownConverter {
             }
 
             System.out.println("Starting PDF to Markdown conversion...");
-            System.out.println("Input PDF: " + inputPdfPath);
+            if (inputPdfPath != null) {
+                System.out.println("Input PDF: " + inputPdfPath);
+            }
             System.out.println("Output directory: " + outputDirectory);
 
             BookMetadata bookMetadata = null;
@@ -116,7 +141,7 @@ public class PdfToMarkdownConverter {
             }
             System.out.println();
 
-            // Step 1: Extract text from PDF
+            // Step 1: Extract text from PDF (skippable when using --from-extracted)
             // If user only requested publishing, skip extraction and markdown generation.
             if (publish) {
                 System.out.println("Publish-only mode: publishing existing markdown in " + outputDirectory);
@@ -126,39 +151,114 @@ public class PdfToMarkdownConverter {
                 System.out.println("Publishing completed (publish-only mode).");
                 return;
             }
-            PdfTextExtractor extractor = new PdfTextExtractor();
+            String extractedText = null;
+            PdfTextExtractor extractor = null;
             int startPage = (bookMetadata != null) ? bookMetadata.getContentStartPage() : 1;
             Integer endPage = (bookMetadata != null) ? bookMetadata.getContentEndPage() : null;
 
-            // Always extract the full document into extracted.txt (includes front matter and ending pages)
-            System.out.println("  - Extracting full document for extracted.txt");
-            String fullExtracted = extractor.extractText(pdfFile, 1);
+            if (fromExtracted) {
+                // Skip PDF extraction entirely — only convert existing extracted.txt into markdown
+                System.out.println("from-extracted mode: skipping PDF extraction, will read " + Paths.get(outputDirectory, "extracted.txt").toAbsolutePath());
+                try {
+                    String full = new String(Files.readAllBytes(Paths.get(outputDirectory, "extracted.txt")));
+                    // If metadata provides start/end pages, slice between page markers.
+                    // Also include all trailing pages after pages.end (e.g., bibliography pages).
+                    if (bookMetadata != null && bookMetadata.getPages() != null && bookMetadata.getPages().getStart() != null) {
+                        int sp = bookMetadata.getContentStartPage();
+                        Integer ep = bookMetadata.getContentEndPage();
 
-            // Extract the bounded content for chapter generation (if end page provided)
-            String extractedText;
-            if (endPage != null && endPage >= startPage) {
-                System.out.println("  - Extracting pages " + startPage + ".." + endPage + " for chapter generation");
-                extractedText = extractor.extractText(pdfFile, startPage, endPage);
+                        String startMarker = "<!-- page: " + sp + " -->";
+                        int startIdx = full.indexOf(startMarker);
+                        if (startIdx != -1) {
+                            // Keep the start page marker in the text so chapter detection doesn't create its own chapter-00.
+                            int contentStart = startIdx;
+                            int contentEnd = full.length();
+
+                            if (ep != null) {
+                                String nextMarker = "<!-- page: " + (ep + 1) + " -->";
+                                int nextIdx = full.indexOf(nextMarker, contentStart);
+                                if (nextIdx != -1) contentEnd = nextIdx;
+                            }
+
+                            String main = full.substring(contentStart, contentEnd);
+
+                            String tail = null;
+                            if (ep != null) {
+                                String tailMarker = "<!-- page: " + (ep + 1) + " -->";
+                                int tIdx = full.indexOf(tailMarker);
+                                if (tIdx != -1) {
+                                    tail = full.substring(tIdx);
+                                }
+                            }
+
+                            if (tail != null && tail.trim().length() > 0) {
+                                extractedText = (main + "\n\n" + tail).trim();
+                            } else {
+                                extractedText = main.trim();
+                            }
+                        } else {
+                            System.err.println("Warning: start page marker not found in extracted.txt; using full file for generation.");
+                            extractedText = full;
+                        }
+                    } else {
+                        extractedText = full;
+                    }
+                } catch (IOException ioe) {
+                    System.err.println("Error: could not read " + Paths.get(outputDirectory, "extracted.txt") + ": " + ioe.getMessage());
+                    System.exit(1);
+                }
             } else {
-                System.out.println("  - Extracting from page " + startPage + " to end of document for chapter generation");
-                extractedText = extractor.extractText(pdfFile, startPage);
-            }
-            System.out.println("✓ Step 1: Text extracted from PDF (chapter content length: " + extractedText.length() + " characters)");
+                extractor = new PdfTextExtractor();
+                // Extract full document text (will be written to extracted.txt) and bounded chapter content for generation
+                System.out.println("  - Extracting full document and chapter-bounded content");
+                String fullExtracted = extractor.extractText(pdfFile, 1);
 
-            // Write extracted text to a file for inspection
-            try {
-                Files.createDirectories(Paths.get(outputDirectory));
-                Files.write(Paths.get(outputDirectory, "extracted.txt"), fullExtracted.getBytes());
-                System.out.println("  - Wrote extracted text to " + Paths.get(outputDirectory, "extracted.txt").toAbsolutePath());
-            } catch (Exception ex) {
-                System.err.println("  - Warning: could not write extracted text: " + ex.getMessage());
+                // Extract the bounded content for chapter generation (if end page provided)
+                if (endPage != null && endPage >= startPage) {
+                    System.out.println("  - Extracting pages " + startPage + ".." + endPage + " for chapter generation");
+                    extractedText = extractor.extractText(pdfFile, startPage, endPage);
+                    // Also extract any trailing pages after endPage (e.g. Bibliography) and append them
+                    try {
+                        String tail = extractor.extractText(pdfFile, endPage + 1);
+                        if (tail != null && tail.trim().length() > 0) {
+                            // ensure separation
+                            extractedText = extractedText + "\n\n" + tail;
+                        }
+                    } catch (Exception ignored) {
+                        // best-effort: if tail extraction fails, continue with bounded content
+                    }
+                } else {
+                    System.out.println("  - Extracting from page " + startPage + " to end of document for chapter generation");
+                    extractedText = extractor.extractText(pdfFile, startPage);
+                }
+                System.out.println("✓ Step 1: Text extracted from PDF (chapter content length: " + extractedText.length() + " characters)");
+
+                // Write only extracted.txt containing the full extracted content (user will edit this)
+                try {
+                    Files.createDirectories(Paths.get(outputDirectory));
+                    Files.write(Paths.get(outputDirectory, "extracted.txt"), fullExtracted.getBytes());
+                    System.out.println("  - Wrote extracted text to " + Paths.get(outputDirectory, "extracted.txt").toAbsolutePath());
+                } catch (Exception ex) {
+                    System.err.println("  - Warning: could not write extracted text: " + ex.getMessage());
+                }
+
+                // If the user asked to only extract, stop here and let them edit extracted.txt
+                if (extractOnly) {
+                    System.out.println();
+                    System.out.println("Extraction-only mode complete. Edit '" + Paths.get(outputDirectory, "extracted.txt") + "' as needed, then run with --from-extracted to generate markdown.");
+                    return;
+                }
             }
 
             // Step 2: Convert to Markdown files
+            // (extractedText is already populated either from the PDF extraction path or read above in from-extracted mode)
+
             MarkdownGenerator generator = new MarkdownGenerator(outputDirectory);
             if (bookMetadata != null) {
                 generator.setBookMetadata(bookMetadata);
             }
+
+            String sourceFileName = (pdfFile != null) ? pdfFile.getName() : "extracted.txt";
 
             cleanupChapters(outputDirectory);
 
@@ -166,12 +266,42 @@ public class PdfToMarkdownConverter {
             if (bookMetadata != null) {
                 int fmEnd = bookMetadata.getContentStartPage() - 1;
                 if (fmEnd >= 1) {
-                    String frontMatter = extractor.extractText(pdfFile, 1, fmEnd);
-                    generator.writeChapter(new Chapter(0, "Front Matter", frontMatter), pdfFile.getName());
+                    String frontMatter = null;
+                    if (fromExtracted) {
+                        // Build front matter from extracted.txt by slicing up to the start page marker
+                        Path fullPath = Paths.get(outputDirectory, "extracted.txt");
+                        if (Files.exists(fullPath)) {
+                            try {
+                                String full = new String(Files.readAllBytes(fullPath));
+                                String startMarker = "<!-- page: " + bookMetadata.getContentStartPage() + " -->";
+                                int idx = full.indexOf(startMarker);
+                                if (idx != -1) {
+                                    frontMatter = full.substring(0, idx);
+                                } else {
+                                    System.err.println("Warning: could not locate start page marker in extracted.txt; chapter-00 will be empty.");
+                                    frontMatter = "";
+                                }
+                            } catch (IOException ioe) {
+                                System.err.println("Warning: could not read extracted.txt: " + ioe.getMessage());
+                                frontMatter = "";
+                            }
+                        } else {
+                            System.err.println("Warning: extracted.txt not found; cannot generate chapter-00 from extracted files.");
+                            frontMatter = "";
+                        }
+                    } else {
+                        if (extractor != null) {
+                            frontMatter = extractor.extractText(pdfFile, 1, fmEnd);
+                        }
+                    }
+
+                    if (frontMatter != null) {
+                        generator.writeChapter(new Chapter(0, "Front Matter", frontMatter), sourceFileName);
+                    }
                 }
             }
 
-            int chaptersCreated = generator.generateMarkdownFiles(extractedText, pdfFile.getName());
+            int chaptersCreated = generator.generateMarkdownFiles(extractedText, sourceFileName);
             System.out.println("✓ Step 2: Generated " + chaptersCreated + " markdown file(s)");
 
             if (publish) {
